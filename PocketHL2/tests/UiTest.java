@@ -1,0 +1,37 @@
+import android.graphics.*; import app.pockethl2.core.*; import app.pockethl2.ui.*; import java.net.*; import java.util.*; import java.util.function.Consumer;
+public class UiTest {
+    static RadioUi ui; static Engine e; static int W, H; static float D = 2.625f; static String out; static int pass, fail; static String ask = "";
+    static void ok(String n, boolean c, String d) { if (c) pass++; else fail++; System.out.println((c ? "PASS " : "FAIL ") + n + "  " + d); }
+    static Bitmap draw() { Bitmap b = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888); ui.draw(new Canvas(b), W, H, D); return b; }
+    static void shot(String n) throws Exception { Bitmap b = draw(); javax.imageio.ImageIO.write(b.b, "png", new java.io.File(out + "/" + n + ".png")); }
+    static void size(int w, int h, float t, float b) { W = w; H = h; ui.insets(0, t, 0, b); draw(); }
+    static float[] find(String label) throws Exception { draw(); java.lang.reflect.Field f = Class.forName("app.pockethl2.ui.Kit").getDeclaredField("hits"); f.setAccessible(true); List<?> l = (List<?>) f.get(ui); for (int i = l.size() - 1; i >= 0; i--) { Object h = l.get(i); java.lang.reflect.Field a = h.getClass().getDeclaredField("label"), r = h.getClass().getDeclaredField("r"); a.setAccessible(true); r.setAccessible(true); String s = (String) a.get(h); if (s != null && (s.equals(label) || s.startsWith(label + "@"))) { RectF q = (RectF) r.get(h); return new float[]{(q.left + q.right) / 2, (q.top + q.bottom) / 2, q.left, q.right}; } } throw new RuntimeException("no widget " + label); }
+    static void tap(String s) throws Exception { float[] p = find(s); ui.touch(p[0], p[1], 0); draw(); ui.touch(p[0], p[1], 2); draw(); }
+    static void run(int ms) throws Exception { for (int i = 0; i < ms / 40; i++) { draw(); Thread.sleep(40); } }
+    public static void main(String[] a) throws Exception {
+        out = a[0]; Sim sim = new Sim(); sim.signals = Sim.demoBand(); sim.start(1024); InetAddress lo = InetAddress.getByName("127.0.0.1"); CoreTest.H h = new CoreTest.H();
+        e = new Engine(h); Map<String, String> m = new HashMap<>(); m.put("a", "14250000"); m.put("mode", "USB"); e.load(m);
+        ui = new RadioUi(e, new RadioUi.Host() {
+            public void askText(String t, String i, boolean n, Consumer<String> d) { d.accept(ask); } public void scan() { Protocol.Found f = new Protocol.Found(); f.ip = "192.168.144.23"; f.board = 6; f.gateware = 74; f.minor = 2; ui.found = Arrays.asList(f); ui.scanNote = null; }
+            public void connect(Protocol.Found f) { conn(); } public void connectIp(String s) { conn(); } public void demo() { conn(); } void conn() { try { e.connect(new DatagramSocket(), lo, "Hermes Lite 2"); } catch (Exception x) { throw new RuntimeException(x); } }
+            public void disconnect() { e.disconnect(); } public void openTethering() { } public void haptic() { } public void needMic() { } public boolean hasMic() { return true; } public void licenses() { } public void saveUi(String s) { } }, null);
+        size(1080, 2340, 74, 48); shot("01-welcome"); tap("Find radio"); shot("02-found"); tap("f192.168.144.23"); run(16000); ok("Connects from the list", e.link == Engine.Link.ON, ""); shot("03-ssb");
+        for (String s : new String[]{"band", "mode", "filter", "sound", "mem", "vfo", "tx", "cw", "display", "setup", "car", "radio", "about", "connect"}) { ui.open(s); shot("s-" + s); ui.back(); }
+        tap("20 m"); tap("40 m"); ok("Band button changes band and mode", e.vfoA == 7200000 && e.mode == Mode.LSB, Engine.fmt(e.vfoA)); tap("40 m"); tap("20 m"); ok("Band remembers its last frequency", e.vfoA == 14250000 && e.mode == Mode.USB, "");
+        float[] d = find("d1000"); ui.touch(d[0], d[1] - 40, 0); ui.touch(d[0], d[1] - 40, 2); ok("Tap top of a digit: +1 kHz", e.vfoA == 14251000, ""); d = find("d1000"); ui.touch(d[0], d[1], 0); ui.touch(d[0], d[1] + 3 * 16 * D + 5, 1); ui.touch(d[0], d[1] + 3 * 16 * D + 5, 2); ok("Drag a digit down 3: -3 kHz", e.vfoA == 14248000, Engine.fmt(e.vfoA));
+        float[] pn = find("pan"); double z = 96000.0 / W; ui.touch(pn[0] + 200, pn[1], 0); ui.touch(pn[0] + 200, pn[1], 2); ok("Tap the waterfall tunes to that spot", Math.abs(e.vfoA - (14248000 + 200 * z)) < 400 && e.vfoA % 500 == 0, Engine.fmt(e.vfoA)); long f0 = e.vfoA; ui.touch(pn[0], pn[1], 0); for (int i = 1; i < 12; i++) ui.touch(pn[0] - i * 20, pn[1], 1); ui.touch(pn[0] - 220, pn[1], 2); ok("Drag the waterfall left tunes up", Math.abs(e.vfoA - f0 - 180 * z) < 100 && e.vfoA > f0, Engine.fmt(e.vfoA)); run(400);
+        ask = "14.074"; ui.open("band"); tap("Type a frequency"); ok("Typed frequency", e.vfoA == 14074000, ""); ok("Frequency formats", RadioUi.parseHz("7200") == 7200000 && RadioUi.parseHz("14.285.5") == 14285500 && RadioUi.parseHz("3.885") == 3885000 && RadioUi.parseHz("abc") < 0 && RadioUi.parseHz("145.5") == 145500, "");
+        float[] sl = find("s:vol"); ui.touch(sl[2] + 30, sl[1], 0); ui.touch(sl[3] - 60, sl[1], 1); ui.touch(sl[3] - 60, sl[1], 2); ok("Volume slider", e.volume > 0.9, "" + e.volume);
+        e.setFreq(14250000); ui.touch(find("ptt")[0], find("ptt")[1], 0); ok("First PTT press asks to enable transmit", !e.transmitting && !e.txEnabled, ""); ui.touch(0, 0, 3); shot("04-txgate"); tap("t:Transmit"); ok("Transmit switch", e.txEnabled, ""); ui.back(); sim.fwd = 2850; sim.rev = 210;
+        float[] pt = find("ptt"); ui.touch(pt[0], pt[1], 0); run(2500); ok("Hold to talk transmits", e.transmitting && sim.mox, ""); shot("05-tx"); ui.touch(pt[0], pt[1], 2); run(400); ok("Release returns to receive", !e.transmitting && !sim.mox, ""); 
+        e.latchPtt = true; tap("ptt"); run(300); ok("Tap-to-talk stays on", e.transmitting, ""); tap("ptt"); run(400); ok("Second tap stops", !e.transmitting, ""); e.latchPtt = false;
+        ui.touch(pt[0], pt[1], 0); run(200); ui.cancel(); run(300); ok("Losing focus releases PTT", !e.transmitting, "");
+        ui.open("sound"); draw(); float[] s = find("s:Squelch"); double q0 = e.squelch; ui.touch(s[0], s[1], 0); for (int i = 1; i < 9; i++) ui.touch(s[0], s[1] - i * 30, 1); ui.touch(s[0], s[1] - 240, 2); ok("Scrolling over a slider does not move it", e.squelch == q0, ""); shot("s-sound-scrolled"); ui.back();
+        tap("USB"); tap("CW"); e.setFreq(14030000); ui.pinch(1, 0); ui.pinch(6, 1); run(9000); shot("06-cw"); ui.pinch(1, 0); ui.pinch(0.1f, 1);
+        e.setMode(Mode.USB); e.setFreq(14250000); size(2340, 1080, 0, 0); ui.insets(74, 0, 48, 0); run(6000); shot("07-landscape"); ui.open("sound"); shot("08-landscape-sheet"); ui.back();
+        D = 2f; size(720, 1280, 48, 0); run(200); shot("09-small-phone"); D = 2.625f; size(1080, 2340, 74, 48);
+        e.setDriving(true); shot("10-driving"); tapHold: { boolean[] un = {false}; ui.unlock = () -> { un[0] = true; e.setDriving(false); }; float[] u = find("unlock"); ui.touch(u[0], u[1], 0); run(1000); ui.touch(u[0], u[1], 2); run(100); ok("Short press does not unlock", !un[0], ""); ui.touch(u[0], u[1], 0); run(3300); ok("Three-second hold unlocks", un[0], ""); ui.touch(u[0], u[1], 2); }
+        size(2340, 1080, 0, 0); e.setDriving(true); shot("11-driving-land"); long t0 = System.nanoTime(); e.setDriving(false); size(1080, 2340, 74, 48); for (int i = 0; i < 60; i++) { e.tuneBy(50); draw(); } System.out.printf("draw while tuning: %.1f ms per frame (software rendering here)%n", (System.nanoTime() - t0) / 60e6);
+        e.disconnect(); System.out.println(pass + " passed, " + fail + " failed"); System.exit(0);
+    }
+}

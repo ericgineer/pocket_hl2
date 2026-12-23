@@ -1,0 +1,9 @@
+package android.graphics;
+import java.awt.*; import java.awt.geom.*;
+public class Canvas { Graphics2D g; java.util.ArrayDeque<Shape> st = new java.util.ArrayDeque<>(); public Canvas(Bitmap b) { g = b.b.createGraphics(); g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON); g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON); g.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_ON); g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR); g.setClip(0, 0, b.b.getWidth(), b.b.getHeight()); }
+ void go(Shape s, Paint p) { g.setColor(new Color(p.col, true)); if (p.s == Paint.Style.FILL) g.fill(s); else { g.setStroke(new BasicStroke(p.w)); g.draw(s); } }
+ public int save() { st.push(g.getClip()); return 0; } public void restore() { g.setClip(st.pop()); } public boolean clipRect(float l, float t, float r, float b) { g.clip(new Rectangle2D.Float(l, t, r - l, b - t)); return true; }
+ public void drawRect(float l, float t, float r, float b, Paint p) { go(new Rectangle2D.Float(l, t, r - l, b - t), p); } public void drawRoundRect(RectF q, float x, float y, Paint p) { go(new RoundRectangle2D.Float(q.left, q.top, q.right - q.left, q.bottom - q.top, x * 2, y * 2), p); }
+ public void drawCircle(float x, float y, float r, Paint p) { go(new Ellipse2D.Float(x - r, y - r, 2 * r, 2 * r), p); } public void drawLine(float a, float b, float c, float d, Paint p) { go(new Line2D.Float(a, b, c, d), p); } public void drawPath(Path q, Paint p) { go(q.p, p); }
+ public void drawText(String s, float x, float y, Paint p) { g.setColor(new Color(p.col, true)); g.setFont(p.font()); g.drawString(s, x, y); }
+ public void drawBitmap(Bitmap b, Rect s, RectF d, Paint p) { g.drawImage(b.b, (int) d.left, (int) d.top, (int) d.right, (int) d.bottom, s.left, s.top, s.right, s.bottom, null); } }

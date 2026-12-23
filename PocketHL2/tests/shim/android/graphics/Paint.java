@@ -1,0 +1,4 @@
+package android.graphics;
+public class Paint { public static final int ANTI_ALIAS_FLAG = 1; public enum Style { FILL, STROKE } Style s = Style.FILL; int col; float w = 1, ts = 12; Typeface tf; static final java.awt.font.FontRenderContext FRC = new java.awt.font.FontRenderContext(null, true, true);
+ public Paint(int f) { } public void setStyle(Style x) { s = x; } public void setColor(int c) { col = c; } public Shader setShader(Shader x) { return x; } public void setStrokeWidth(float x) { w = x; } public Typeface setTypeface(Typeface t) { tf = t; return t; } public void setTextSize(float x) { ts = x; } public void setFilterBitmap(boolean b) { }
+ java.awt.Font font() { return tf.f.deriveFont(ts); } public float measureText(String t) { return (float) font().getStringBounds(t, FRC).getWidth(); } }

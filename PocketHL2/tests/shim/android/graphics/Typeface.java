@@ -1,0 +1,2 @@
+package android.graphics;
+public class Typeface { public static final int NORMAL = 0; public java.awt.Font f; public static Typeface create(String n, int s) { try { Typeface t = new Typeface(); t.f = java.awt.Font.createFont(0, new java.io.File("/home/claude/build/fonts/" + (n.endsWith("light") ? "light" : n.endsWith("medium") ? "medium" : "regular") + ".ttf")); return t; } catch (Exception e) { throw new RuntimeException(e); } } }
