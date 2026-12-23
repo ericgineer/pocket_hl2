@@ -14,18 +14,30 @@ import app.pockethl2.core.Engine;
 /** Speaker and microphone at 48 kHz mono. */
 final class Audio {
     static final class Out implements Engine.AudioOut {
-        private final AudioTrack t; private short[] s = new short[0];
-        Out() {
+        private final AudioTrack t; private final App app; private short[] s = new short[0];
+        private int frames, under, tick; private boolean car;
+        Out(App a) {
+            app = a;
             int min = AudioTrack.getMinBufferSize(48000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
             t = new AudioTrack.Builder()
                     .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
                     .setAudioFormat(new AudioFormat.Builder().setSampleRate(48000).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-                    .setBufferSizeInBytes(Math.max(min, 4800 * 2)).setTransferMode(AudioTrack.MODE_STREAM).build();
+                    .setBufferSizeInBytes(Math.max(min, 19200 * 2)).setTransferMode(AudioTrack.MODE_STREAM).build();
+            size(Math.max(min / 2, 4800));
             t.play();
+        }
+        private void size(int f) { int k = t.setBufferSizeInFrames(f); frames = k > 0 ? k : f; }
+        /** Uses a short buffer on the phone and a long one in the car, and grows it if the speaker ever runs dry. */
+        private void adapt() {
+            boolean c = app.car.inCar; int u = t.getUnderrunCount();
+            if (c != car) { car = c; size(c ? 9600 : 4800); }
+            else if (u > under && frames < t.getBufferCapacityInFrames()) size(frames + 2400);
+            under = u;
         }
         @Override public void write(double[] m, int n) {
             if (s.length < n) s = new short[n];
             for (int i = 0; i < n; i++) s[i] = (short) Math.max(-32767, Math.min(32767, m[i] * 32767));
+            if (++tick % 50 == 0) adapt();
             int o = 0;
             while (o < n) {
                 int k = t.write(s, o, n - o);

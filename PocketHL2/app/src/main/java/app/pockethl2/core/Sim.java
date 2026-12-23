@@ -12,7 +12,7 @@ import java.net.SocketTimeoutException;
  */
 public final class Sim {
     /** A signal at an absolute radio frequency. type: 0 carrier, 1 CW, 2 USB voice, 3 LSB voice, 4 AM. */
-    public static final class Sig { public double hz, dbm; public int type; double ph; double[] v = new double[8]; public Sig(double h, double d, int t) { hz = h; dbm = d; type = t; } }
+    public static final class Sig { public double hz, dbm; public int type; double ph; double env; public Sig(double h, double d, int t) { hz = h; dbm = d; type = t; } }
 
     public volatile Sig[] signals;
     public volatile double noiseDbm = -120; // in 2.5 kHz
@@ -83,7 +83,32 @@ public final class Sim {
         }
     }
 
+    private static final String CODE = "1110101011100011101110100010111010001000";
+    private static final int VOICES = 8;
+    private static final double[] NOISE = new double[1 << 17];
+    static { java.util.Random q = new java.util.Random(11); for (int i = 0; i < NOISE.length; i++) NOISE[i] = q.nextGaussian(); }
+    private final double[] X = new double[63], Y = new double[63];
+    private final double[][] VR = new double[VOICES][63], VI = new double[VOICES][63], vph = new double[VOICES][6];
+    private final boolean[] made = new boolean[VOICES];
+
+    /** Synthetic speech for one block: gliding harmonics gated into syllables. Shared by several signals. */
+    private void voice(int v, double t0, double t1, int r) {
+        double a = t0 + v * 1.37, b = t1 + v * 1.37, g0 = gate(a), g1 = gate(b), f0 = 118 + 6 * (v % 4) + 22 * Math.sin(a * 1.7);
+        double[] vr = VR[v], vi = VI[v]; java.util.Arrays.fill(vr, 0); java.util.Arrays.fill(vi, 0);
+        for (int h = 0; h < 6; h++) {
+            double w = 2 * Math.PI * f0 * (3 + h * 3) / r, q = 0.5 / (1 + h * 0.6), c = Math.cos(vph[v][h]) * q, d = Math.sin(vph[v][h]) * q, wc = Math.cos(w), ws = Math.sin(w);
+            vph[v][h] = Math.IEEEremainder(vph[v][h] + w * 63, 2 * Math.PI);
+            if (g0 == 0 && g1 == 0) continue;
+            for (int i = 0; i < 63; i++) { double e = g0 + (g1 - g0) * i / 63; vr[i] += c * e; vi[i] += d * e; double n = c * wc - d * ws; d = c * ws + d * wc; c = n; }
+        }
+    }
+    private static double gate(double t) { return Math.max(0, Math.sin(t * 7.3) + 0.55 * Math.sin(t * 2.1)); }
+
+    /** Called on each generator thread as it starts. */
+    public volatile Runnable onThread;
+
     private void tx() {
+        Runnable hook = onThread; if (hook != null) hook.run();
         byte[] p = new byte[1032]; int seq = 0, slot = 0; double t = 0; long t0 = System.nanoTime(), sent = 0; int r0 = 0;
         while (alive) {
             if (!running) { try { Thread.sleep(10); } catch (InterruptedException e) { return; } t0 = System.nanoTime(); sent = 0; seq = 0; continue; }
@@ -98,29 +123,38 @@ public final class Sim {
             double nz = Math.pow(10, (noiseDbm + 10 * Math.log10(r / 2500.0) + g) / 20) / 1.41421356;
             Sig[] all = signals; int m = 0; Sig[] use = new Sig[all.length]; double[] amp = new double[all.length];
             for (Sig s : all) if (Math.abs(s.hz - rxHz) < r / 2.0 - 1000) { use[m] = s; amp[m++] = Math.pow(10, (s.dbm + g) / 20); }
-            boolean clip = false;
+            boolean clip = false; int ni = rnd.nextInt(NOISE.length);
             for (int f = 0; f < 2; f++) {
                 int o = 8 + f * 512; p[o] = p[o + 1] = p[o + 2] = 0x7F;
                 p[o + 3] = (byte) (slot << 3 | (jackKey ? 4 : 0) | (jackPtt || jackKey ? 1 : 0));
                 int v = slot == 0 ? 0x1E000000 | 74 : slot == 1 ? 1005 << 16 | (mox && pa ? fwd : 0) : slot == 2 ? (mox && pa ? rev : 0) << 16 : 0;
                 Protocol.put32(p, o + 4, v); slot = (slot + 1) % 4;
-                for (int i = 0; i < 63; i++) {
-                    double x = rnd.nextGaussian() * nz, y = rnd.nextGaussian() * nz;
-                    for (int k = 0; k < m; k++) {
-                        Sig s = use[k]; s.ph += 2 * Math.PI * (s.hz - rxHz) / r; if (s.ph > Math.PI) s.ph -= 2 * Math.PI; else if (s.ph < -Math.PI) s.ph += 2 * Math.PI;
-                        double a = amp[k], c = Math.cos(s.ph) * a, d = Math.sin(s.ph) * a;
-                        if (s.type == 0) { x += c; y += d; continue; }
-                        double tt = t + s.hz * 0.001;
-                        if (s.type == 1) { double w = tt * 12 % 40; int bit = (int) w; if ("1110101011100011101110100010111010001000".charAt(bit) == '1') { x += c; y += d; } continue; }
-                        // Synthetic speech: gliding harmonics gated into syllables.
-                        double gate = Math.max(0, Math.sin(tt * 7.3) + 0.55 * Math.sin(tt * 2.1)); 
-                        double f0 = 118 + 22 * Math.sin(tt * 1.7), vr = 0, vi = 0;
-                        for (int h = 0; h < 6; h++) { s.v[h] += 2 * Math.PI * f0 * (3 + h * 3) / r; if (s.v[h] > 6.2831853) s.v[h] -= 6.2831853; double q = gate / (1 + h * 0.6) * 0.5; vr += q * Math.cos(s.v[h]); vi += q * Math.sin(s.v[h]); }
-                        if (s.type == 2) { x += c * vr - d * vi; y += d * vr + c * vi; }
-                        else if (s.type == 3) { x += c * vr + d * vi; y += d * vr - c * vi; }
-                        else { double e = 1 + 0.6 * vr; x += c * e; y += d * e; }
+                double t1 = t + 63.0 / r;
+                for (int i = 0; i < 63; i++) { X[i] = NOISE[ni++ & NOISE.length - 1] * nz; Y[i] = NOISE[ni++ & NOISE.length - 1] * nz; }
+                java.util.Arrays.fill(made, false);
+                for (int k = 0; k < m; k++) {
+                    Sig s = use[k];
+                    // One sine and cosine per block; samples in between come from rotating a vector.
+                    double w = 2 * Math.PI * (s.hz - rxHz) / r, c = Math.cos(s.ph) * amp[k], d = Math.sin(s.ph) * amp[k], wc = Math.cos(w), ws = Math.sin(w);
+                    s.ph = Math.IEEEremainder(s.ph + w * 63, 2 * Math.PI);
+                    double e0 = 1, e1 = 1; int vc = 0;
+                    if (s.type == 1) {
+                        e0 = s.env; int bit = (int) ((t + s.hz * 0.001) * 12 % 40); double lim = 63.0 / r / 0.004;
+                        e1 = s.env = Math.max(e0 - lim, Math.min(e0 + lim, CODE.charAt(bit) == '1' ? 1 : 0)); // 4 ms keying edges
+                        if (e0 == 0 && e1 == 0) continue;
+                    } else if (s.type >= 2) { vc = (int) (s.hz / 1000) % VOICES; if (!made[vc]) { made[vc] = true; voice(vc, t, t1, r); } }
+                    double[] vr = VR[vc], vi = VI[vc];
+                    for (int i = 0; i < 63; i++) {
+                        if (s.type < 2) { double q = e0 + (e1 - e0) * i / 63; X[i] += c * q; Y[i] += d * q; }
+                        else if (s.type == 2) { X[i] += c * vr[i] - d * vi[i]; Y[i] += d * vr[i] + c * vi[i]; }
+                        else if (s.type == 3) { X[i] += c * vr[i] + d * vi[i]; Y[i] += d * vr[i] - c * vi[i]; }
+                        else { double q = 1 + 0.6 * vr[i]; X[i] += c * q; Y[i] += d * q; }
+                        double n = c * wc - d * ws; d = c * ws + d * wc; c = n;
                     }
-                    t += 1.0 / r;
+                }
+                t = t1;
+                for (int i = 0; i < 63; i++) {
+                    double x = X[i], y = Y[i];
                     // Radio convention: I = Re, Q = -Im.
                     int a = (int) Math.max(-8388607, Math.min(8388607, x * 8388607)), b = (int) Math.max(-8388607, Math.min(8388607, -y * 8388607));
                     if (Math.abs(a) > 8300000 || Math.abs(b) > 8300000) clip = true;

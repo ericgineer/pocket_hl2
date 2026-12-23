@@ -20,6 +20,8 @@ public final class Engine {
         AudioIn openAudioIn();
         void changed();
         void message(String text);
+        /** Lets the platform give a signal thread its proper scheduling priority. */
+        default void threadStarted(String name) { }
         void save(Map<String, String> settings);
     }
     public enum Link { OFF, CONNECTING, ON, LOST }
@@ -51,6 +53,8 @@ public final class Engine {
     public volatile int wpm = 18;
     public volatile String[] cwMemo = {"CQ CQ DE MYCALL MYCALL K", "599 TU", "TU 73 E E"};
     public volatile int carStep = 1000;
+    /** In the car, use its hands-free microphone instead of the phone's. */
+    public volatile boolean carMic;
     public List<Memory> memories = Memory.defaults();
     private final java.util.concurrent.ConcurrentHashMap<String, String> bandStack = new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -71,7 +75,7 @@ public final class Engine {
     private Thread[] threads = {};
     private volatile RxDsp rx;
     public final TxDsp tx = new TxDsp();
-    private final Ring audio = new Ring(16384, 3400), mic = new Ring(16384, 1500);
+    private final Ring audio = new Ring(65536, 4800), mic = new Ring(16384, 1500);
     private ArrayBlockingQueue<double[][]> toDsp, pool;
     private final double[] txRe = new double[16384], txIm = new double[16384];
     private volatile long txW, txR;
@@ -88,7 +92,7 @@ public final class Engine {
     public synchronized void connect(DatagramSocket s, InetAddress a, String name) {
         disconnect();
         sock = s; addr = a; radioName = name; run = true; link = Link.CONNECTING;
-        lastRx = 0; lostPackets = 0; audio.clear(); status.overload = false;
+        lastRx = 0; lostPackets = 0; audio.reset(); mic.reset(); status.overload = false;
         effectiveGain = rfGain;
         openChain();
         apply();
@@ -106,7 +110,7 @@ public final class Engine {
     }
 
     private Thread start(String n, Runnable r, int pri) {
-        Thread t = new Thread(r, "hl2-" + n); t.setPriority(pri); t.setDaemon(true); t.start(); return t;
+        Thread t = new Thread(() -> { host.threadStarted(n); r.run(); }, "hl2-" + n); t.setPriority(pri); t.setDaemon(true); t.start(); return t;
     }
 
     public synchronized void disconnect() {
@@ -126,6 +130,9 @@ public final class Engine {
     }
 
     public boolean running() { return run; }
+    /** Audio held in reserve before the speaker, in milliseconds. Cars need more than the phone's own speaker. */
+    public void setAudioReserve(int ms) { audio.setTarget(ms * 48); }
+    public int audioGaps() { return audio.underruns; }
 
     private void netLoop() {
         byte[] in = new byte[2048], out = new byte[Protocol.SIZE];
@@ -261,7 +268,7 @@ public final class Engine {
                     boolean ok = in != null;
                     while (ok && run && transmitting && txStart == id) { ok = in.read(x, x.length); if (ok) mic.write(x, x.length); }
                     if (in != null) in.close();
-                    if (!ok && run && transmitting && txStart == id) forceRx("Microphone is not available");
+                    if (!ok && run && transmitting && txStart == id) forceRx(in == null ? null : "The microphone stopped working"); // the platform has already said why it could not open
                 }, 10);
             }
             if (txW - txR > 1700) { try { Thread.sleep(2); } catch (InterruptedException e) { return; } continue; }
@@ -563,7 +570,7 @@ public final class Engine {
         m.put("ppm", "" + ppm); m.put("cal", "" + meterCal); m.put("nr", "" + nr); m.put("nb", "" + nb); m.put("agc", "" + agc); m.put("agcMax", "" + agcMax);
         m.put("sql", "" + squelch); m.put("anf", "" + anf); m.put("pwr", "" + power); m.put("tpwr", "" + tunePower); m.put("tot", "" + timeoutSec);
         m.put("mic", "" + micGain); m.put("comp", "" + comp); m.put("crisp", "" + crisp); m.put("tx", "" + txEnabled); m.put("latch", "" + latchPtt);
-        m.put("jack", "" + jackPtt); m.put("jackCar", "" + jackPttInCar); m.put("txw", "" + txWidth); m.put("wpm", "" + wpm); m.put("carStep", "" + carStep);
+        m.put("jack", "" + jackPtt); m.put("jackCar", "" + jackPttInCar); m.put("txw", "" + txWidth); m.put("wpm", "" + wpm); m.put("carStep", "" + carStep); m.put("carMic", "" + carMic);
         for (int i = 0; i < cwMemo.length; i++) m.put("cw" + i, cwMemo[i]);
         StringBuilder s = new StringBuilder();
         for (Memory x : memories) s.append(x.name.replace('\t', ' ').replace('\n', ' ')).append('\t').append(x.hz).append('\t').append(x.mode).append('\n');
@@ -580,7 +587,7 @@ public final class Engine {
             ppm = dbl(m, "ppm", ppm); meterCal = dbl(m, "cal", meterCal); nr = num(m, "nr", nr); nb = num(m, "nb", nb); agc = num(m, "agc", agc); agcMax = dbl(m, "agcMax", agcMax);
             squelch = dbl(m, "sql", squelch); anf = flag(m, "anf", anf); power = num(m, "pwr", power); tunePower = num(m, "tpwr", tunePower); timeoutSec = num(m, "tot", timeoutSec);
             micGain = dbl(m, "mic", micGain); comp = dbl(m, "comp", comp); crisp = flag(m, "crisp", crisp); txEnabled = flag(m, "tx", txEnabled); latchPtt = flag(m, "latch", latchPtt);
-            jackPtt = flag(m, "jack", jackPtt); jackPttInCar = flag(m, "jackCar", jackPttInCar); txWidth = num(m, "txw", txWidth); wpm = num(m, "wpm", wpm); carStep = num(m, "carStep", carStep);
+            jackPtt = flag(m, "jack", jackPtt); jackPttInCar = flag(m, "jackCar", jackPttInCar); txWidth = num(m, "txw", txWidth); wpm = num(m, "wpm", wpm); carStep = num(m, "carStep", carStep); carMic = flag(m, "carMic", carMic);
             for (int i = 0; i < cwMemo.length; i++) cwMemo[i] = m.getOrDefault("cw" + i, cwMemo[i]);
             if (m.containsKey("mem")) {
                 List<Memory> l = new java.util.concurrent.CopyOnWriteArrayList<>();

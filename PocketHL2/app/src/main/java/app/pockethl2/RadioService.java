@@ -59,7 +59,7 @@ public final class RadioService extends MediaBrowserService implements App.Watch
         am = getSystemService(AudioManager.class);
         focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
-                .setWillPauseWhenDucked(true).setOnAudioFocusChangeListener(this::focusChanged).build();
+                .setWillPauseWhenDucked(true).setAcceptsDelayedFocusGain(true).setOnAudioFocusChangeListener(this::focusChanged).build();
         wake = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PocketHL2:radio");
         wake.setReferenceCounted(false);
         wifi = ((WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE)).createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "PocketHL2:radio");
@@ -72,7 +72,7 @@ public final class RadioService extends MediaBrowserService implements App.Watch
     }
 
     /** Headphones pulled out or the car's Bluetooth dropped: do not blast from the phone. */
-    private final BroadcastReceiver noisy = new BroadcastReceiver() { @Override public void onReceive(Context c, Intent i) { e.setMuted(true); } };
+    private final BroadcastReceiver noisy = new BroadcastReceiver() { @Override public void onReceive(Context c, Intent i) { if (!app.carMicOpen) e.setMuted(true); } };
 
     @Override public int onStartCommand(Intent i, int flags, int id) {
         String a = i == null ? null : i.getAction();
@@ -109,13 +109,17 @@ public final class RadioService extends MediaBrowserService implements App.Watch
                 .setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()).setShowActionsInCompactView(0)).build();
     }
 
-    private void takeFocus() { hasFocus = am.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED; e.duck = hasFocus ? 1 : 0; }
+    private void takeFocus() {
+        int r = am.requestAudioFocus(focus);
+        hasFocus = r != AudioManager.AUDIOFOCUS_REQUEST_FAILED; // "delayed" means the sound comes back after the call
+        e.duck = r == AudioManager.AUDIOFOCUS_REQUEST_GRANTED ? 1 : 0;
+    }
 
     private void focusChanged(int c) {
         switch (c) {
             case AudioManager.AUDIOFOCUS_GAIN: e.duck = 1; break;
             case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK: e.duck = 0.12; break;
-            case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT: e.duck = 0; e.forceRx("Transmit stopped for a call or alert"); break;
+            case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT: e.duck = 0; if (!app.carMicOpen) e.forceRx("Transmit stopped for a call or alert"); break; // our own hands-free link can cause this; CarMic watches for real calls
             default: hasFocus = false; e.duck = 0; e.muted = true; e.forceRx("Another app took over the sound"); app.changed(); break;
         }
     }
@@ -141,7 +145,7 @@ public final class RadioService extends MediaBrowserService implements App.Watch
     private boolean queued, alive = true; private int savedCount = -1;
 
     private void publish() {
-        if (e.running()) { if (!e.muted && !hasFocus) takeFocus(); }
+        if (e.running()) { if (!app.carMicOpen && (app.refocus || (!e.muted && !hasFocus))) { app.refocus = false; takeFocus(); } }
         else if (foreground) { // turned off while the car is still bound to this service
             foreground = false; stopForeground(STOP_FOREGROUND_REMOVE); am.abandonAudioFocusRequest(focus); hasFocus = false;
             if (wake.isHeld()) wake.release(); if (wifi.isHeld()) wifi.release();

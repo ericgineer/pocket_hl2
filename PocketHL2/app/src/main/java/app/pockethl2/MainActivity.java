@@ -94,6 +94,15 @@ public final class MainActivity extends Activity implements RadioUi.Host, App.Wa
     @Override public void haptic() { view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); }
     @Override public boolean hasMic() { return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED; }
     @Override public void needMic() { requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 1); }
+    @Override public void chooseCarMic(boolean c) {
+        if (!hasMic()) needMic();
+        else if (c && Build.VERSION.SDK_INT >= 31 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, 3);
+    }
+    @Override public void testMic() {
+        if (!hasMic()) { needMic(); return; }
+        ui.micTesting = true; ui.micResult = null;
+        app.testMic(s -> { ui.micTesting = false; ui.micResult = s; });
+    }
     @Override public void saveUi(String s) { app.ui(s); }
     @Override public void onRequestPermissionsResult(int code, String[] p, int[] r) {
         if (code != 1) return;

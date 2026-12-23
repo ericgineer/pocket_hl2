@@ -9,15 +9,27 @@ public final class Ring {
     private final int mask;
     private long w;
     private double r, smooth;
-    private int target;
+    private int base, target;
+    private final int limit;
     private boolean primed;
     public volatile int underruns;
 
     public Ring(int sizePow2, int target) {
-        buf = new double[sizePow2]; mask = sizePow2 - 1; this.target = target; smooth = target;
+        buf = new double[sizePow2]; mask = sizePow2 - 1; base = this.target = target; smooth = target; limit = sizePow2 / 3;
     }
 
-    public synchronized void setTarget(int t) { target = t; }
+    /** Sets the normal reserve. The ring raises it by itself if the audio still runs dry. */
+    public synchronized void setTarget(int t) {
+        if (t == base) return;
+        base = target = Math.min(t, limit);
+        if (w - r < target / 2) primed = false;
+        else if (w - r > target * 2) r = w - target;
+        smooth = Math.max(4, w - r);
+    }
+
+    /** Forgets what was learned about the last connection. */
+    public synchronized void reset() { target = base; underruns = 0; clear(); }
+    public synchronized int target() { return target; }
 
     public synchronized void write(double[] x, int n) {
         for (int i = 0; i < n; i++) buf[(int) (w++ & mask)] = x[i];
@@ -41,6 +53,7 @@ public final class Ring {
             if (w - r < 4) {
                 java.util.Arrays.fill(out, i, n, 0);
                 primed = false; underruns++;
+                target = Math.min(limit, target + target / 2); // the speaker takes bigger gulps than expected
                 return;
             }
             long k = (long) r;

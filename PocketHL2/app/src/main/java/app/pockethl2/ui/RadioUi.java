@@ -12,10 +12,14 @@ public final class RadioUi extends Kit {
         void askText(String title, String initial, boolean numeric, Consumer<String> done);
         void scan(); void connect(Protocol.Found f); void connectIp(String ip); void demo(); void disconnect();
         void openTethering(); void haptic(); void needMic(); boolean hasMic(); void licenses(); void saveUi(String s);
+        void chooseCarMic(boolean car); void testMic();
     }
 
     final Engine e; final Host host; final Panadapter pan;
     public volatile List<Protocol.Found> found = new java.util.ArrayList<>();
+    /** Result of the last microphone test, or null. */
+    public volatile String micResult;
+    public volatile boolean micTesting;
     public volatile boolean scanning; public volatile String scanNote;
     float w, h, inL, inT, inR, inB;
     String sheet; private float scroll, sheetH, maxScroll; private final RectF sheetR = new RectF();
@@ -349,7 +353,7 @@ public final class RadioUi extends Kit {
                 return y;
             }
             case "connect": {
-                if (e.link != Engine.Link.OFF) { text(e.radioName, l, y + dp(12), dp(16), TEXT, 0, medium); text(e.status.gateware > 0 ? "Gateware " + e.status.gateware + ",  " + e.lostPackets + " lost packets" : "", l, y + dp(34), dp(13), DIM, 0, regular); y += dp(54); button(l, y, r, y + dp(48), "Disconnect", false, () -> { host.disconnect(); pan.clear(); }); return y + dp(60); }
+                if (e.link != Engine.Link.OFF) { text(e.radioName, l, y + dp(12), dp(16), TEXT, 0, medium); text(e.status.gateware > 0 ? "Gateware " + e.status.gateware + ",  " + e.lostPackets + " lost packets,  " + e.audioGaps() + " audio gaps" : "", l, y + dp(34), dp(13), DIM, 0, regular); y += dp(54); button(l, y, r, y + dp(48), "Disconnect", false, () -> { host.disconnect(); pan.clear(); }); return y + dp(60); }
                 float g = dp(8), hw = (r - l - g) / 2; button(l, y, l + hw, y + dp(50), scanning ? "Searching" : "Find radio", true, host::scan); button(l + hw + g, y, r, y + dp(50), "Ethernet tethering", false, host::openTethering); y += dp(62);
                 for (Protocol.Found f : found) { rect(l, y, r, y + dp(58), dp(9), RAISED); text(f.hl2() ? "Hermes Lite 2" : "openHPSDR radio", l + dp(14), y + dp(20), dp(15.5f), TEXT, 0, medium); text(f.ip + "   gateware " + f.gateware + "." + f.minor + (f.busy ? "   in use" : ""), l + dp(14), y + dp(41), dp(13), f.busy ? RED_SOFT : DIM, 0, regular); text("Connect", r - dp(14), y + dp(29), dp(14.5f), AMBER, 2, medium); hit(l, y, r, y + dp(58), "f" + f.ip, () -> { host.connect(f); back(); }, null); y += dp(66); }
                 if (scanNote != null && !scanning) y = para(scanNote, l, y, dp(13.5f), r - l, TEXT) + dp(8);
@@ -368,7 +372,11 @@ public final class RadioUi extends Kit {
                 y = para("The car display can change band, step the frequency, seek, recall saved frequencies and mute. It cannot transmit.", l, y, dp(14), r - l, TEXT) + dp(12);
                 int[] o = {100, 500, 1000, 5000}; int sel = -1; for (int i = 0; i < 4; i++) if (o[i] == e.carStep) sel = i;
                 y = choice(l, y, r, "Tuning step on the car display", new String[]{"100 Hz", "500 Hz", "1 kHz", "5 kHz"}, sel, i -> { e.carStep = o[i]; e.apply(); });
-                y = toggle(l, y, r, "Allow a hand mic while driving", "Lets a push-to-talk switch in the radio's KEY/PTT jack transmit. Audio comes from the phone's microphone. Check your local law first.", e.jackPttInCar, () -> { e.jackPttInCar = !e.jackPttInCar; e.apply(); });
+                y = toggle(l, y, r, "Allow a hand mic while driving", "Lets a push-to-talk switch in the radio's KEY/PTT jack transmit. This is the only way to transmit while driving. Check your local law first.", e.jackPttInCar, () -> { e.jackPttInCar = !e.jackPttInCar; e.apply(); });
+                y = choice(l, y, r, "Microphone in the car", new String[]{"Phone", "Car"}, e.carMic ? 1 : 0, i -> { e.carMic = i == 1; e.apply(); micResult = null; host.chooseCarMic(e.carMic); });
+                y = para(e.carMic ? "Uses the car's Bluetooth hands-free microphone, so the car may show a call. After pressing the talk switch, wait for the beep before speaking." : "Uses the phone's microphone, so keep the phone where it can hear you.", l, y - dp(4), dp(12.5f), r - l, DIM) + dp(10);
+                button(l, y, r, y + dp(48), micTesting ? "Speak now, then listen" : "Test microphone", micTesting, () -> { if (!micTesting) host.testMic(); }); y += dp(58);
+                if (micResult != null) y = para(micResult, l, y, dp(13.5f), r - l, TEXT) + dp(8);
                 y = heading(l, y, "Setting up");
                 for (String q : new String[]{"The adapter fills the phone's USB port, so use wireless Android Auto.", "In the Android Auto settings, tap Version ten times, then open Developer settings and turn on Unknown sources. That is needed because this app is not from the Play Store."}) y = para(q, l, y, dp(13.5f), r - l, DIM) + dp(6);
                 return y;
@@ -380,7 +388,7 @@ public final class RadioUi extends Kit {
                 y = para("Tune WWV at 10 MHz in USB and adjust until the tone disappears at exactly 10.000.000.", l, y, dp(12.5f), r - l, DIM) + dp(10);
                 return slider(l, y, r, "S-meter correction", String.format("%+.0f dB", e.meterCal), (e.meterCal + 20) / 40, v -> { e.meterCal = Math.round(v * 40 - 20); e.apply(); });
             default:
-                y = para("Pocket HL2 1.0", l, y, dp(16), r - l, TEXT) + dp(6);
+                y = para("Pocket HL2 1.1", l, y, dp(16), r - l, TEXT) + dp(6);
                 y = para("An independent app for the Hermes Lite 2, inspired by Thetis. It is not a Thetis release and is not affiliated with the Thetis, OpenHPSDR or Hermes Lite projects.", l, y, dp(13.5f), r - l, DIM) + dp(8);
                 y = para("Free software under the GNU General Public License, version 3 or later. It comes with no warranty.", l, y, dp(13.5f), r - l, DIM) + dp(12);
                 button(l, y, r, y + dp(48), "Read the license", false, host::licenses); return y + dp(60);

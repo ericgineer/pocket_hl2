@@ -88,7 +88,7 @@ public final class App extends Application implements Engine.Host {
         worker.execute(() -> {
             try {
                 engine.disconnect(); stopSim();
-                Sim s = new Sim(); s.signals = Sim.demoBand(); s.fwd = 2850; s.rev = 210; s.start(Protocol.PORT); sim = s;
+                Sim s = new Sim(); s.signals = Sim.demoBand(); s.fwd = 2850; s.rev = 210; s.onThread = () -> threadStarted("sim"); s.start(Protocol.PORT); sim = s;
                 engine.connect(new DatagramSocket(), InetAddress.getByName("127.0.0.1"), "Demo, no radio");
                 problem = null;
                 main.post(this::startService);
@@ -122,8 +122,64 @@ public final class App extends Application implements Engine.Host {
 
     // ---- Engine.Host ---------------------------------------------------------
 
-    @Override public Engine.AudioOut openAudioOut() { return new Audio.Out(); }
-    @Override public Engine.AudioIn openAudioIn() { return Audio.In.open(this); }
+    @Override public Engine.AudioOut openAudioOut() { return new Audio.Out(this); }
+    @Override public Engine.AudioIn openAudioIn() { return openMic(() -> engine.transmitting); }
+
+    /** Opens the microphone chosen for where the phone is now. Says why when it cannot. */
+    private Engine.AudioIn openMic(java.util.function.BooleanSupplier wanted) {
+        if (car.inCar && engine.carMic) {
+            if (android.os.Build.VERSION.SDK_INT < 31) { message("The car microphone needs Android 12 or newer"); return null; }
+            return CarMic.open(this, wanted);
+        }
+        Engine.AudioIn in = Audio.In.open(this);
+        if (in == null) message("The phone's microphone is not available");
+        return in;
+    }
+
+    @Override public void threadStarted(String n) {
+        int p = n.equals("audio") ? android.os.Process.THREAD_PRIORITY_URGENT_AUDIO : n.equals("tick") ? android.os.Process.THREAD_PRIORITY_DEFAULT : android.os.Process.THREAD_PRIORITY_AUDIO;
+        try { android.os.Process.setThreadPriority(p); } catch (SecurityException ignored) { }
+    }
+
+    /** True while the car's hands-free link is in use by this app. */
+    public volatile boolean carMicOpen;
+    /** Set when the hands-free link closes, so the service asks for the media sound back. */
+    public volatile boolean refocus;
+
+    /** Records four seconds from the chosen microphone and plays it back. Never transmits. */
+    public void testMic(java.util.function.Consumer<String> done) {
+        new Thread(() -> {
+            String res;
+            boolean asked = engine.carMic, viaCar = asked && car.inCar; String[] said = {null};
+            Watcher ear = new Watcher() { public void changed() { } public void message(String s) { said[0] = s; } };
+            watchers.add(ear);
+            double duck = engine.duck;
+            if (engine.transmitting) res = "Stop transmitting first.";
+            else {
+                Engine.AudioIn in = openMic(() -> true);
+                if (in == null) { try { Thread.sleep(150); } catch (InterruptedException ignored) { } res = (said[0] == null ? "The microphone could not be opened" : said[0]) + "."; }
+                else {
+                    engine.duck = 0;
+                    double[] all = new double[48000 * 4], b = new double[480]; int n = 0; double peak = 0; boolean ok = true;
+                    while (n < all.length && (ok = in.read(b, b.length))) { for (double x : b) { all[n++] = x; peak = Math.max(peak, Math.abs(x)); } }
+                    in.close();
+                    try { Thread.sleep(viaCar ? 1500 : 200); } catch (InterruptedException ignored) { } // let the car switch back to media sound
+                    double g = Math.min(20, 0.6 / Math.max(peak, 0.01));
+                    Engine.AudioOut out = new Audio.Out(this);
+                    for (int i = 0; i + b.length <= n; i += b.length) { for (int k = 0; k < b.length; k++) b[k] = all[i + k] * g; out.write(b, b.length); }
+                    java.util.Arrays.fill(b, 0); for (int i = 0; i < 40; i++) out.write(b, b.length);
+                    out.close();
+                    engine.duck = duck == 0 ? 1 : duck;
+                    int db = (int) Math.round(20 * Math.log10(peak + 1e-6));
+                    String which = viaCar ? "Car microphone" : "Phone microphone";
+                    res = !ok ? which + " stopped during the test." : peak < 0.003 ? which + " opened, but it was silent." : which + " works. Loudest level " + db + " dB" + (db < -35 ? ", which is quiet. Speak closer or raise the microphone gain." : ".");
+                    if (asked && !viaCar) res += " The car microphone can only be tested while connected to Android Auto.";
+                }
+            }
+            watchers.remove(ear);
+            String r = res; main.post(() -> done.accept(r));
+        }, "mic-test").start();
+    }
     @Override public void changed() { main.post(() -> { for (Watcher w : watchers) w.changed(); }); }
     @Override public void message(String s) { main.post(() -> { for (Watcher w : watchers) w.message(s); }); }
     @Override public void save(Map<String, String> m) {

@@ -33,6 +33,11 @@ Use a dummy load. Transmit is off until you switch it on in Setup > Transmit. St
 | Saved, Bands | Tune from a list |
 | Voice | "Play 40 meters on Pocket HL2", "Play 14.285 on Pocket HL2" |
 
+**Microphone.** Setup > In the car lets you choose the phone's microphone or the car's. The car's is reached over
+Bluetooth hands-free (Android 12 or newer), so the car must also be paired for calls. The link takes a second or two to open:
+press the talk switch, wait for the beep, then speak. "Test microphone" records four seconds and plays them back
+without transmitting. Android Auto's own microphone interface is limited to Car App Library apps, which cannot be sideloaded.
+
 There is no transmit control in the car. The phone locks too, until someone holds the unlock bar for 3 seconds.
 
 ## Transmit safeguards
@@ -44,12 +49,17 @@ the app, on losing the radio, and on connecting to a car. The HL2's own watchdog
 PureSignal, second receiver, diversity, audio routing to other apps (for FT8 and similar), CAT/TCI/MIDI, recording,
 screen-reader support.
 
+## Changes in 1.1
+- Fixed choppy audio: the demo's signal generator used a whole processor core, and the audio reserve was too small for Android Auto.
+- The reserve is larger in the car and grows by itself. Radio connection shows an "audio gaps" count.
+- Added the choice of phone or car microphone, and a microphone test.
+
 ## Build
 Open this folder in Android Studio, or run `tools/build.sh` (see its header). The Gradle files have not been tested.
 `tools/debug.keystore` signs your builds so updates install over each other. It is for personal use, not for publishing.
 
 ## Tests
-`tests/CoreTest` (signal processing, protocol, transmit safety), `tests/SeekTest`, and `tests/UiTest` (the real screen
+`tests/CoreTest` (signal processing, protocol, transmit safety), `tests/SeekTest`, `tests/AudioTest` (dropouts), and `tests/UiTest` (the real screen
 code on a desktop) run against `core/Sim`, a simulated Hermes Lite 2. They run on a desktop JDK; `UiTest` also expects
 Roboto fonts at the path in `tests/shim`.
 

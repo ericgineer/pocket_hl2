@@ -39,6 +39,8 @@ final class CarMonitor {
             boolean now = st != 0; // 1 = car's own system, 2 = Android Auto
             if (!now) unlocked = false;
             inCar = now;
+            // Android Auto takes sound in large, uneven gulps, so keep more of it ready.
+            app.engine.setAudioReserve(now ? 300 : 100);
             app.engine.setDriving(now && !unlocked);
         }, "car-check").start();
     }
